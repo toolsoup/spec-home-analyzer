@@ -85,8 +85,16 @@ export interface DealResults {
   marginOfSafety: number;
 }
 
+export interface DealMeta {
+  dealName: string;
+  address: string;
+  date: string;
+  preparedBy: string;
+}
+
 export interface Scenario {
   name: string;
   inputs: DealInputs;
+  meta: DealMeta;
   savedAt: number;
 }

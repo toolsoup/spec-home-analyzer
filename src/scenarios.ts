@@ -1,4 +1,4 @@
-import type { DealInputs, Scenario } from './types';
+import type { DealInputs, DealMeta, Scenario } from './types';
 
 const STORAGE_KEY = 'specHomeAnalyzer_scenarios';
 
@@ -14,10 +14,10 @@ export function loadScenarios(): Scenario[] {
   }
 }
 
-export function saveScenario(name: string, inputs: DealInputs): Scenario[] {
+export function saveScenario(name: string, inputs: DealInputs, meta: DealMeta): Scenario[] {
   const scenarios = loadScenarios();
   const existing = scenarios.findIndex((s) => s.name === name);
-  const entry: Scenario = { name, inputs, savedAt: Date.now() };
+  const entry: Scenario = { name, inputs, meta, savedAt: Date.now() };
   if (existing >= 0) {
     scenarios[existing] = entry;
   } else {

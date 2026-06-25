@@ -1,10 +1,21 @@
 import { useState, useMemo, useCallback } from 'react';
-import type { DealInputs, Scenario } from './types';
+import type { DealInputs, DealMeta, Scenario } from './types';
 import { DEFAULT_INPUTS } from './defaults';
 import { calculate, runSensitivity } from './calc';
 import { fmtCurrency, fmtPercent, fmtPerSqFt } from './format';
 import { clamp, parseNum } from './validate';
 import { loadScenarios, saveScenario, deleteScenario } from './scenarios';
+// Lazy-load ExcelJS only when user clicks Export (saves ~900KB from initial bundle)
+const exportDealToExcel = (...args: Parameters<typeof import('./exportExcel').exportDealToExcel>) =>
+  import('./exportExcel').then((mod) => mod.exportDealToExcel(...args));
+import ShowWork from './ShowWork';
+
+const DEFAULT_META: DealMeta = {
+  dealName: '',
+  address: '',
+  date: new Date().toISOString().slice(0, 10),
+  preparedBy: '',
+};
 
 function NumField({
   label,
@@ -73,6 +84,34 @@ function NumField({
         )}
       </div>
       {helpText && <p className="text-xs text-gray-500 mt-0.5">{helpText}</p>}
+    </div>
+  );
+}
+
+function TextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  type = 'text',
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  type?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="text-sm font-medium text-gray-700">{label}</label>
+      <input
+        type={type}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        maxLength={120}
+        className="border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none"
+      />
     </div>
   );
 }
@@ -159,7 +198,9 @@ function marginColor(margin: number): 'green' | 'red' | 'amber' {
 
 export default function App() {
   const [inputs, setInputs] = useState<DealInputs>({ ...DEFAULT_INPUTS });
+  const [meta, setMeta] = useState<DealMeta>({ ...DEFAULT_META });
   const [showDetails, setShowDetails] = useState(false);
+  const [showWork, setShowWork] = useState(false);
   const [scenarios, setScenarios] = useState<Scenario[]>(loadScenarios);
   const [scenarioName, setScenarioName] = useState('');
 
@@ -170,18 +211,26 @@ export default function App() {
     [],
   );
 
+  const setM = useCallback(
+    <K extends keyof DealMeta>(key: K, val: DealMeta[K]) => {
+      setMeta((prev) => ({ ...prev, [key]: val }));
+    },
+    [],
+  );
+
   const results = useMemo(() => calculate(inputs), [inputs]);
   const sensitivity = useMemo(() => runSensitivity(inputs), [inputs]);
 
   const handleSave = () => {
     const name = scenarioName.trim();
     if (!name) return;
-    setScenarios(saveScenario(name, inputs));
+    setScenarios(saveScenario(name, inputs, meta));
     setScenarioName('');
   };
 
   const handleLoad = (s: Scenario) => {
     setInputs({ ...s.inputs });
+    if (s.meta) setMeta({ ...s.meta });
   };
 
   const handleDelete = (name: string) => {
@@ -190,13 +239,18 @@ export default function App() {
 
   const handleReset = () => {
     setInputs({ ...DEFAULT_INPUTS });
+    setMeta({ ...DEFAULT_META });
+  };
+
+  const handleExport = () => {
+    exportDealToExcel(inputs, results, sensitivity, meta);
   };
 
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
       <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between flex-wrap gap-2">
           <div>
             <h1 className="text-xl font-bold text-gray-900">
               Spec Home Profitability Analyzer
@@ -205,12 +259,20 @@ export default function App() {
               Model spec development deals — all math runs in your browser
             </p>
           </div>
-          <button
-            onClick={handleReset}
-            className="text-sm px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 transition-colors"
-          >
-            Reset to Defaults
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={handleExport}
+              className="text-sm px-3 py-1.5 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700 transition-colors"
+            >
+              Export to Excel
+            </button>
+            <button
+              onClick={handleReset}
+              className="text-sm px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 transition-colors"
+            >
+              Reset to Defaults
+            </button>
+          </div>
         </div>
       </header>
 
@@ -218,6 +280,39 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* LEFT: Inputs */}
           <div className="lg:col-span-5 space-y-6">
+            {/* Deal Info */}
+            <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
+              <h2 className="text-lg font-semibold text-gray-900">
+                Deal Info
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <TextField
+                  label="Deal Name"
+                  value={meta.dealName}
+                  onChange={(v) => setM('dealName', v)}
+                  placeholder="e.g. Lot 12 Pine Ridge"
+                />
+                <TextField
+                  label="Address"
+                  value={meta.address}
+                  onChange={(v) => setM('address', v)}
+                  placeholder="e.g. 123 Main St, Anytown"
+                />
+                <TextField
+                  label="Date"
+                  value={meta.date}
+                  onChange={(v) => setM('date', v)}
+                  type="date"
+                />
+                <TextField
+                  label="Prepared By"
+                  value={meta.preparedBy}
+                  onChange={(v) => setM('preparedBy', v)}
+                  placeholder="Your name"
+                />
+              </div>
+            </div>
+
             {/* Basic Inputs */}
             <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
               <h2 className="text-lg font-semibold text-gray-900">
@@ -613,104 +708,32 @@ export default function App() {
               </h3>
               <div className="divide-y divide-gray-100">
                 <WaterfallRow label="Lot Price" value={inputs.lotPrice} indent />
-                <WaterfallRow
-                  label="Lot Closing"
-                  value={results.lotClosing}
-                  indent
-                />
-                <WaterfallRow
-                  label="Soft Costs"
-                  value={results.softCosts}
-                  indent
-                />
-                <WaterfallRow
-                  label="Hard Build Cost"
-                  value={results.hardCost}
-                  indent
-                />
+                <WaterfallRow label="Lot Closing" value={results.lotClosing} indent />
+                <WaterfallRow label="Soft Costs" value={results.softCosts} indent />
+                <WaterfallRow label="Hard Build Cost" value={results.hardCost} indent />
                 <WaterfallRow label="Site Work" value={inputs.siteWork} indent />
-                <WaterfallRow
-                  label="Contingency"
-                  value={results.contingency}
-                  indent
-                />
-                <WaterfallRow
-                  label="Holding Costs"
-                  value={results.holdingCosts}
-                  indent
-                />
-                <WaterfallRow
-                  label="Builder Fee"
-                  value={inputs.builderFee}
-                  indent
-                />
-                <WaterfallRow
-                  label="Total Project Cost"
-                  value={results.totalProjectCost}
-                  bold
-                  border
-                />
-                <WaterfallRow
-                  label="Loan Points"
-                  value={results.loanPointsCost}
-                  indent
-                />
-                <WaterfallRow
-                  label="Interest Carry"
-                  value={results.interestCarry}
-                  indent
-                />
-                <WaterfallRow
-                  label="Total Financing Cost"
-                  value={results.totalFinancingCost}
-                  bold
-                  border
-                />
-                <WaterfallRow
-                  label="All-In Cost"
-                  value={results.allInCost}
-                  bold
-                  border
-                />
+                <WaterfallRow label="Contingency" value={results.contingency} indent />
+                <WaterfallRow label="Holding Costs" value={results.holdingCosts} indent />
+                <WaterfallRow label="Builder Fee" value={inputs.builderFee} indent />
+                <WaterfallRow label="Total Project Cost" value={results.totalProjectCost} bold border />
+                <WaterfallRow label="Loan Points" value={results.loanPointsCost} indent />
+                <WaterfallRow label="Interest Carry" value={results.interestCarry} indent />
+                <WaterfallRow label="Total Financing Cost" value={results.totalFinancingCost} bold border />
+                <WaterfallRow label="All-In Cost" value={results.allInCost} bold border />
               </div>
 
               <div className="mt-4 pt-4 border-t border-gray-200 divide-y divide-gray-100">
-                <WaterfallRow
-                  label="Sale Price"
-                  value={results.salePrice}
-                  bold
-                />
-                <WaterfallRow
-                  label="Realtor Fee"
-                  value={-results.realtorFee}
-                  indent
-                />
-                <WaterfallRow
-                  label="Seller Closing"
-                  value={-results.sellerClosing}
-                  indent
-                />
+                <WaterfallRow label="Sale Price" value={results.salePrice} bold />
+                <WaterfallRow label="Realtor Fee" value={-results.realtorFee} indent />
+                <WaterfallRow label="Seller Closing" value={-results.sellerClosing} indent />
                 {results.concessions > 0 && (
-                  <WaterfallRow
-                    label="Concessions"
-                    value={-results.concessions}
-                    indent
-                  />
+                  <WaterfallRow label="Concessions" value={-results.concessions} indent />
                 )}
-                <WaterfallRow
-                  label="Net Sale Proceeds"
-                  value={results.netSaleProceeds}
-                  bold
-                  border
-                />
+                <WaterfallRow label="Net Sale Proceeds" value={results.netSaleProceeds} bold border />
               </div>
 
               <div className="mt-4 pt-4 border-t border-gray-200 divide-y divide-gray-100">
-                <WaterfallRow
-                  label="Project Profit"
-                  value={results.projectProfit}
-                  bold
-                />
+                <WaterfallRow label="Project Profit" value={results.projectProfit} bold />
                 <WaterfallRow
                   label={`Builder Share (fee + ${100 - inputs.investorSplitPercent}%)`}
                   value={results.builderGrossIncome}
@@ -724,23 +747,30 @@ export default function App() {
               </div>
 
               <div className="mt-4 pt-4 border-t border-gray-200 divide-y divide-gray-100">
-                <WaterfallRow
-                  label="Loan Amount"
-                  value={results.loanAmount}
-                  indent
-                />
-                <WaterfallRow
-                  label="Investor Cash Outlay"
-                  value={results.investorCashOutlay}
-                  bold
-                  border
-                />
-                <WaterfallRow
-                  label="Investor Cash Returned"
-                  value={results.investorCashReturned}
-                  bold
-                />
+                <WaterfallRow label="Loan Amount" value={results.loanAmount} indent />
+                <WaterfallRow label="Investor Cash Outlay" value={results.investorCashOutlay} bold border />
+                <WaterfallRow label="Investor Cash Returned" value={results.investorCashReturned} bold />
               </div>
+            </div>
+
+            {/* Show Work */}
+            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+              <button
+                onClick={() => setShowWork(!showWork)}
+                className="w-full px-5 py-3 flex items-center justify-between text-left hover:bg-gray-50 transition-colors"
+              >
+                <span className="font-semibold text-gray-900">
+                  Show Work — Full Calculation Chain
+                </span>
+                <span className="text-gray-400 text-lg">
+                  {showWork ? '▲' : '▼'}
+                </span>
+              </button>
+              {showWork && (
+                <div className="px-5 pb-5 border-t border-gray-100">
+                  <ShowWork inputs={inputs} results={results} />
+                </div>
+              )}
             </div>
 
             {/* Sensitivity */}
