@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+@theme {
+  --color-profit-green: #16a34a;
+  --color-loss-red: #dc2626;
+  --color-warn-amber: #d97706;
+}
