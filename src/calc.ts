@@ -1,47 +1,68 @@
 import type { DealInputs, DealResults } from './types';
 
 export function calculate(i: DealInputs): DealResults {
+  const architectureCost =
+    i.architectureMode === 'perSqFt'
+      ? i.architecturePerSqFt * i.houseSqFt
+      : i.architectureFee;
+
   const hardCost = i.houseSqFt * i.buildCostPerSqFt;
-
-  const softCosts = i.engineeringFee + i.architectureFee + i.percTest + i.permits;
-
+  const softCosts = i.engineeringFee + architectureCost + i.percTest;
   const lotClosing = i.lotPrice * (i.lotClosingPercent / 100);
-
   const contingency = hardCost * (i.contingencyPercent / 100);
 
-  const holdingCosts = i.monthlyHolding * i.timelineMonths;
+  // Carrying costs — construction period
+  const salePrice =
+    i.resaleMode === 'perSqFt' ? i.resalePerSqFt * i.houseSqFt : i.resaleFMV;
+  const taxBasisValue = i.taxBasis === 'lot' ? i.lotPrice : salePrice;
+  const annualPropertyTax =
+    taxBasisValue * (i.assessmentRatio / 100) * (i.millageRate / 1000);
+  const monthlyPropertyTax = annualPropertyTax / 12;
+  const monthlyCarrying = i.poaMonthly + monthlyPropertyTax;
+  const constructionCarrying = monthlyCarrying * i.timelineMonths;
 
+  // TPC — construction period only
   const totalProjectCost =
     i.lotPrice +
     lotClosing +
     softCosts +
     hardCost +
-    i.siteWork +
     contingency +
-    holdingCosts +
+    constructionCarrying +
     i.builderFee;
 
-  // Financing
-  const constructionSideCosts = totalProjectCost - i.lotPrice - lotClosing;
-  let loanAmount = (i.ltcPercent / 100) * totalProjectCost;
-  if (loanAmount > constructionSideCosts) {
-    loanAmount = constructionSideCosts;
-  }
+  // Loan funds construction costs
+  const investorEquity = i.lotPrice + lotClosing + i.builderFee + softCosts;
+  const loanAmount = totalProjectCost - investorEquity;
+  const derivedLTC = totalProjectCost > 0 ? loanAmount / totalProjectCost : 0;
 
+  // Days on market — post-construction holding
+  const domMonths = i.daysOnMarket / 30;
+  const domCarrying = monthlyCarrying * domMonths;
+  const domInterest = loanAmount * (i.annualRate / 100) * (domMonths / 12);
+  const totalDOMCosts = domCarrying + domInterest;
+
+  const totalHoldingMonths = i.timelineMonths + domMonths;
+  const totalCarryingCosts = constructionCarrying + domCarrying;
+
+  // Financing — construction period
   const loanPointsCost = (i.loanPointsPercent / 100) * loanAmount;
-  const interestCarry =
+  const constructionInterest =
     loanAmount *
     (i.annualRate / 100) *
-    (i.loanTermMonths / 12) *
+    (i.timelineMonths / 12) *
     (i.carryFactor / 100);
-  const totalFinancingCost = loanPointsCost + interestCarry;
 
-  // All in cost
-  const allInCost = totalProjectCost + totalFinancingCost;
+  // Extension fee: 1% if total holding exceeds 12 months
+  const extensionFee = totalHoldingMonths > 12 ? loanAmount * 0.01 : 0;
+
+  const totalFinancingCost =
+    loanPointsCost + constructionInterest + extensionFee;
+
+  // All-in cost = TPC + financing + DOM costs
+  const allInCost = totalProjectCost + totalFinancingCost + totalDOMCosts;
 
   // Sale
-  const salePrice =
-    i.resaleMode === 'perSqFt' ? i.resalePerSqFt * i.houseSqFt : i.resaleFMV;
   const realtorFee = salePrice * (i.realtorPercent / 100);
   const sellerClosing = salePrice * (i.sellerClosingPercent / 100);
   const concessions = salePrice * (i.concessionPercent / 100);
@@ -55,15 +76,10 @@ export function calculate(i: DealInputs): DealResults {
   const investorGrossIncome = (i.investorSplitPercent / 100) * projectProfit;
 
   // Investor cash flows
-  let investorCashOutlay =
-    totalProjectCost -
-    loanAmount +
-    loanPointsCost +
-    (i.interestCarryTreatment === 'outOfPocket' ? interestCarry : 0);
-
-  const lotPlusClosing = i.lotPrice + lotClosing;
-  if (investorCashOutlay < lotPlusClosing) {
-    investorCashOutlay = lotPlusClosing;
+  let investorCashOutlay = investorEquity;
+  if (i.interestCarryTreatment === 'outOfPocket') {
+    investorCashOutlay +=
+      loanPointsCost + constructionInterest + extensionFee + totalDOMCosts;
   }
 
   const investorCashReturned = investorCashOutlay + investorGrossIncome;
@@ -72,7 +88,7 @@ export function calculate(i: DealInputs): DealResults {
   const investorROI =
     investorCashOutlay > 0 ? investorGrossIncome / investorCashOutlay : 0;
   const annualizedROI =
-    i.timelineMonths > 0 ? investorROI * (12 / i.timelineMonths) : 0;
+    totalHoldingMonths > 0 ? investorROI * (12 / totalHoldingMonths) : 0;
 
   // Top tier metrics
   const saleCostRate =
@@ -87,15 +103,27 @@ export function calculate(i: DealInputs): DealResults {
     salePrice > 0 ? (salePrice - breakEvenSalePrice) / salePrice : 0;
 
   return {
+    architectureCost,
     hardCost,
     softCosts,
     lotClosing,
     contingency,
-    holdingCosts,
+    annualPropertyTax,
+    monthlyPropertyTax,
+    monthlyCarrying,
+    constructionCarrying,
+    totalCarryingCosts,
+    domMonths,
+    domCarrying,
+    domInterest,
+    totalDOMCosts,
+    totalHoldingMonths,
     totalProjectCost,
     loanAmount,
+    derivedLTC,
     loanPointsCost,
-    interestCarry,
+    constructionInterest,
+    extensionFee,
     totalFinancingCost,
     allInCost,
     salePrice,
@@ -127,7 +155,6 @@ export interface StressResult {
 }
 
 export function runSensitivity(inputs: DealInputs): StressResult[] {
-  // Sale price down 10%
   const down10 = { ...inputs };
   if (down10.resaleMode === 'perSqFt') {
     down10.resalePerSqFt = inputs.resalePerSqFt * 0.9;
@@ -136,17 +163,18 @@ export function runSensitivity(inputs: DealInputs): StressResult[] {
   }
   const r1 = calculate(down10);
 
-  // Build cost up 10%
-  const costUp = { ...inputs, buildCostPerSqFt: inputs.buildCostPerSqFt * 1.1 };
+  const costUp = {
+    ...inputs,
+    buildCostPerSqFt: inputs.buildCostPerSqFt * 1.1,
+  };
   const r2 = calculate(costUp);
 
-  // Timeline +3 months
-  const longer = {
-    ...inputs,
-    timelineMonths: inputs.timelineMonths + 3,
-    loanTermMonths: inputs.loanTermMonths + 3,
-  };
+  const longer = { ...inputs, timelineMonths: inputs.timelineMonths + 3 };
   const r3 = calculate(longer);
+
+  // DOM doubles — house sits longer than expected
+  const longDOM = { ...inputs, daysOnMarket: inputs.daysOnMarket * 2 };
+  const r4 = calculate(longDOM);
 
   return [
     {
@@ -166,6 +194,12 @@ export function runSensitivity(inputs: DealInputs): StressResult[] {
       investorGrossIncome: r3.investorGrossIncome,
       investorROI: r3.investorROI,
       annualizedROI: r3.annualizedROI,
+    },
+    {
+      label: `DOM doubles (${inputs.daysOnMarket * 2} days)`,
+      investorGrossIncome: r4.investorGrossIncome,
+      investorROI: r4.investorROI,
+      annualizedROI: r4.annualizedROI,
     },
   ];
 }

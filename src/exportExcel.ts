@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { DealInputs, DealResults, DealMeta } from './types';
 import type { StressResult } from './calc';
+import { sanitizeForExcel } from './validate';
 
 const HEADER_FILL: ExcelJS.FillPattern = {
   type: 'pattern',
@@ -64,19 +65,24 @@ function headerRow(ws: ExcelJS.Worksheet, ...labels: string[]) {
   return row;
 }
 
+function textRow(ws: ExcelJS.Worksheet, label: string, value: string) {
+  ws.addRow([sanitizeForExcel(label), sanitizeForExcel(value)]);
+}
+
 function addMetaBlock(ws: ExcelJS.Worksheet, meta: DealMeta) {
-  const titleRow = ws.addRow([meta.dealName || 'Spec Home Development Pro Forma']);
+  const title = sanitizeForExcel(meta.dealName || 'Spec Home Development Pro Forma');
+  const titleRow = ws.addRow([title]);
   titleRow.getCell(1).font = { bold: true, size: 16, color: { argb: 'FF1F2937' } };
   ws.mergeCells(ws.rowCount, 1, ws.rowCount, 2);
 
   if (meta.address) {
-    const r = ws.addRow([meta.address]);
+    const r = ws.addRow([sanitizeForExcel(meta.address)]);
     r.getCell(1).font = { size: 11, color: { argb: 'FF6B7280' } };
   }
 
   const details: string[] = [];
-  if (meta.date) details.push(`Date: ${meta.date}`);
-  if (meta.preparedBy) details.push(`Prepared by: ${meta.preparedBy}`);
+  if (meta.date) details.push(`Date: ${sanitizeForExcel(meta.date)}`);
+  if (meta.preparedBy) details.push(`Prepared by: ${sanitizeForExcel(meta.preparedBy)}`);
   if (details.length) {
     const r = ws.addRow([details.join('  |  ')]);
     r.getCell(1).font = { size: 10, color: { argb: 'FF9CA3AF' } };
@@ -94,53 +100,70 @@ export async function exportDealToExcel(
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Spec Home Analyzer';
 
-  // ────────────────────────────────────────────
-  // TAB 1: Deal Summary (builder-safe)
-  // ────────────────────────────────────────────
+  // ── TAB 1: Deal Summary (builder-safe) ──
   const ws1 = wb.addWorksheet('Deal Summary');
-  ws1.getColumn(1).width = 38;
+  ws1.getColumn(1).width = 48;
   ws1.getColumn(2).width = 18;
 
   addMetaBlock(ws1, meta);
 
-  // --- Sources & Uses ---
   headerRow(ws1, 'SOURCES & USES', 'Amount');
 
   sectionRow(ws1, 'SOURCES');
-  const investorEquity = results.investorCashOutlay;
-  dataRow(ws1, 'Investor Equity', investorEquity);
+  dataRow(ws1, 'Investor Equity', results.investorCashOutlay);
   dataRow(ws1, 'Construction Loan', results.loanAmount);
-  subtotalRow(ws1, 'Total Sources', investorEquity + results.loanAmount);
+  subtotalRow(ws1, 'Total Sources', results.investorCashOutlay + results.loanAmount);
 
   ws1.addRow([]);
-  sectionRow(ws1, 'USES');
+  sectionRow(ws1, 'USES — Investor Equity');
   dataRow(ws1, 'Lot Purchase', inputs.lotPrice);
   dataRow(ws1, 'Lot Closing Costs', results.lotClosing);
   dataRow(ws1, 'Engineering', inputs.engineeringFee);
-  dataRow(ws1, 'Architecture', inputs.architectureFee);
+  const archLabel = inputs.architectureMode === 'perSqFt'
+    ? `Architecture ($${inputs.architecturePerSqFt.toFixed(2)}/sf × ${inputs.houseSqFt.toLocaleString()} sf)`
+    : 'Architecture (flat fee)';
+  dataRow(ws1, archLabel, results.architectureCost);
   dataRow(ws1, 'Perc Test', inputs.percTest);
-  dataRow(ws1, 'Permits / Impact / Utility Tap', inputs.permits);
-  dataRow(ws1, `Hard Build Cost (${inputs.houseSqFt.toLocaleString()} sf × $${inputs.buildCostPerSqFt}/sf)`, results.hardCost);
-  dataRow(ws1, 'Site Work', inputs.siteWork);
-  dataRow(ws1, `Contingency (${inputs.contingencyPercent}%)`, results.contingency);
-  dataRow(ws1, `Holding Costs (${inputs.monthlyHolding.toLocaleString()}/mo × ${inputs.timelineMonths} mo)`, results.holdingCosts);
   dataRow(ws1, 'Builder Fee', inputs.builderFee);
+
+  ws1.addRow([]);
+  sectionRow(ws1, 'USES — Construction Loan');
+  dataRow(ws1, `Hard Build Cost (${inputs.houseSqFt.toLocaleString()} sf × $${inputs.buildCostPerSqFt}/sf)`, results.hardCost);
+  dataRow(ws1, `Contingency (${inputs.contingencyPercent}%)`, results.contingency);
+
+  ws1.addRow([]);
+  sectionRow(ws1, 'CARRYING COSTS');
+  dataRow(ws1, `POA/HOA ($${inputs.poaMonthly}/mo × ${inputs.timelineMonths} mo)`, inputs.poaMonthly * inputs.timelineMonths);
+  const taxBasisLabel = inputs.taxBasis === 'lot' ? 'lot purchase price' : 'resale value';
+  dataRow(ws1, `Property Tax (${taxBasisLabel} basis, ${inputs.millageRate} mills, 20% ratio)`, results.monthlyPropertyTax * inputs.timelineMonths);
+  subtotalRow(ws1, `Total Carrying Costs (${inputs.timelineMonths} months)`, results.totalCarryingCosts);
+
+  ws1.addRow([]);
   subtotalRow(ws1, 'Total Project Cost', results.totalProjectCost);
 
   ws1.addRow([]);
   sectionRow(ws1, 'FINANCING COSTS');
   dataRow(ws1, `Loan Points (${inputs.loanPointsPercent}%)`, results.loanPointsCost);
-  dataRow(ws1, `Interest Carry (${inputs.annualRate}% × ${inputs.carryFactor}% draw factor)`, results.interestCarry);
+  dataRow(ws1, `Construction Interest (${inputs.annualRate}% × ${inputs.carryFactor}% draw factor)`, results.constructionInterest);
+  if (results.extensionFee > 0) {
+    dataRow(ws1, 'Loan Extension Fee (1% — total hold > 12 mo)', results.extensionFee);
+  }
   subtotalRow(ws1, 'Total Financing Cost', results.totalFinancingCost);
+
+  ws1.addRow([]);
+  sectionRow(ws1, `DAYS ON MARKET (${inputs.daysOnMarket} days — loan 100% drawn)`);
+  dataRow(ws1, 'DOM Carrying Costs (POA + tax)', results.domCarrying);
+  dataRow(ws1, 'DOM Interest (full draw)', results.domInterest);
+  subtotalRow(ws1, 'Total DOM Costs', results.totalDOMCosts);
 
   ws1.addRow([]);
   subtotalRow(ws1, 'ALL-IN COST', results.allInCost);
 
-  // --- Sale Assumptions ---
+  // Sale
   ws1.addRow([]);
   ws1.addRow([]);
-  headerRow(ws1, 'SALE ASSUMPTIONS', 'Amount');
-  dataRow(ws1, 'Projected Sale Price', results.salePrice);
+  headerRow(ws1, 'SALE', 'Amount');
+  subtotalRow(ws1, 'Total Sale Price', results.salePrice);
   dataRow(ws1, `Realtor Fee (${inputs.realtorPercent}%)`, results.realtorFee);
   dataRow(ws1, `Seller Closing Costs (${inputs.sellerClosingPercent}%)`, results.sellerClosing);
   if (results.concessions > 0) {
@@ -148,7 +171,7 @@ export async function exportDealToExcel(
   }
   subtotalRow(ws1, 'Net Sale Proceeds', results.netSaleProceeds);
 
-  // --- Project Economics ---
+  // Project Economics
   ws1.addRow([]);
   ws1.addRow([]);
   headerRow(ws1, 'PROJECT ECONOMICS', 'Amount');
@@ -162,7 +185,7 @@ export async function exportDealToExcel(
   ws1.addRow([]);
   dataRow(ws1, `Investor Profit Share (${inputs.investorSplitPercent}%)`, results.investorGrossIncome);
 
-  // --- Key Metrics ---
+  // Key Metrics
   ws1.addRow([]);
   ws1.addRow([]);
   headerRow(ws1, 'KEY METRICS', '');
@@ -171,36 +194,32 @@ export async function exportDealToExcel(
   dataRow(ws1, 'Resale Value per SF', results.resaleValuePerSqFt, '$#,##0.00');
   dataRow(ws1, 'Spread per SF', results.spreadPerSqFt, '$#,##0.00');
   dataRow(ws1, 'Gross Margin', results.grossMarginPercent, PCT);
-  dataRow(ws1, `Timeline`, inputs.timelineMonths + ' months' as unknown as number, '@');
-  // Fix: timeline as text
-  ws1.getRow(ws1.rowCount).getCell(2).value = `${inputs.timelineMonths} months`;
-  ws1.getRow(ws1.rowCount).getCell(2).numFmt = '@';
+  dataRow(ws1, 'Loan-to-Cost', results.derivedLTC, PCT);
+  textRow(ws1, 'Timeline', `${inputs.timelineMonths} months`);
 
-  // ────────────────────────────────────────────
-  // TAB 2: Investor Analysis (internal)
-  // ────────────────────────────────────────────
+  // ── TAB 2: Investor Analysis (internal) ──
   const ws2 = wb.addWorksheet('Investor Analysis');
-  ws2.getColumn(1).width = 38;
+  ws2.getColumn(1).width = 48;
   ws2.getColumn(2).width = 18;
   ws2.getColumn(3).width = 18;
   ws2.getColumn(4).width = 18;
 
   addMetaBlock(ws2, { ...meta, dealName: (meta.dealName || 'Deal') + ' — Investor Analysis' });
 
-  // --- Investor Cash Flows ---
   headerRow(ws2, 'INVESTOR CASH FLOWS', 'Amount');
-  dataRow(ws2, 'Total Project Cost', results.totalProjectCost);
-  dataRow(ws2, 'Less: Construction Loan', -results.loanAmount);
-  dataRow(ws2, 'Plus: Loan Points', results.loanPointsCost);
+  sectionRow(ws2, 'Equity Components');
+  dataRow(ws2, 'Lot Purchase', inputs.lotPrice);
+  dataRow(ws2, 'Lot Closing', results.lotClosing);
+  dataRow(ws2, 'Builder Fee', inputs.builderFee);
+  dataRow(ws2, 'Soft Costs (engineering + architecture + perc)', results.softCosts);
   if (inputs.interestCarryTreatment === 'outOfPocket') {
-    dataRow(ws2, 'Plus: Interest Carry (out of pocket)', results.interestCarry);
+    dataRow(ws2, 'Plus: Financing Costs (out of pocket)', results.totalFinancingCost);
   }
   subtotalRow(ws2, 'Investor Cash Outlay', results.investorCashOutlay);
   ws2.addRow([]);
   dataRow(ws2, 'Investor Gross Income', results.investorGrossIncome);
   subtotalRow(ws2, 'Investor Cash Returned', results.investorCashReturned);
 
-  // --- Returns ---
   ws2.addRow([]);
   ws2.addRow([]);
   headerRow(ws2, 'RETURNS', '');
@@ -210,20 +229,36 @@ export async function exportDealToExcel(
   dataRow(ws2, 'Margin of Safety', results.marginOfSafety, PCT);
   dataRow(ws2, 'Break-Even Sale Price', results.breakEvenSalePrice);
 
-  // --- Financing Details ---
   ws2.addRow([]);
   ws2.addRow([]);
   headerRow(ws2, 'FINANCING DETAILS', '');
   dataRow(ws2, 'Loan Amount', results.loanAmount);
-  dataRow(ws2, 'Loan to Cost', inputs.ltcPercent / 100, PCT);
+  dataRow(ws2, 'Loan-to-Cost (derived)', results.derivedLTC, PCT);
   dataRow(ws2, 'Annual Rate', inputs.annualRate / 100, PCT);
-  ws2.addRow([`Loan Term`, `${inputs.loanTermMonths} months`]);
+  textRow(ws2, 'Loan Term', `${inputs.timelineMonths} months`);
   dataRow(ws2, 'Loan Points', results.loanPointsCost);
   dataRow(ws2, 'Carry Factor', inputs.carryFactor / 100, PCT);
-  dataRow(ws2, 'Interest Carry', results.interestCarry);
-  ws2.addRow(['Interest Treatment', inputs.interestCarryTreatment === 'outOfPocket' ? 'Out of pocket' : 'Capitalized']);
+  dataRow(ws2, 'Construction Interest', results.constructionInterest);
+  dataRow(ws2, `DOM Interest (${inputs.daysOnMarket} days, 100% drawn)`, results.domInterest);
+  if (results.extensionFee > 0) {
+    dataRow(ws2, 'Extension Fee (1%)', results.extensionFee);
+  }
+  textRow(ws2, 'Interest Treatment', inputs.interestCarryTreatment === 'outOfPocket' ? 'Out of pocket' : 'Capitalized into cost');
+  textRow(ws2, 'Total Holding Period', `${results.totalHoldingMonths.toFixed(1)} months (${inputs.timelineMonths} build + ${inputs.daysOnMarket} DOM)`);
 
-  // --- Sensitivity ---
+  ws2.addRow([]);
+  ws2.addRow([]);
+  headerRow(ws2, 'CARRYING COSTS DETAIL', '');
+  dataRow(ws2, 'POA/HOA Monthly', inputs.poaMonthly);
+  dataRow(ws2, 'Property Tax Monthly', results.monthlyPropertyTax);
+  dataRow(ws2, 'Property Tax Annual', results.annualPropertyTax);
+  textRow(ws2, 'Tax Basis', inputs.taxBasis === 'lot' ? 'Lot purchase price' : 'Completed resale value');
+  textRow(ws2, 'Assessment Ratio', `${inputs.assessmentRatio}% (Arkansas)`);
+  textRow(ws2, 'Millage Rate', `${inputs.millageRate}`);
+  textRow(ws2, 'Homestead Credit', 'Not applied (spec build / entity)');
+  subtotalRow(ws2, `Total Carrying (${inputs.timelineMonths} mo)`, results.totalCarryingCosts);
+
+  // Sensitivity
   ws2.addRow([]);
   ws2.addRow([]);
   headerRow(ws2, 'SENSITIVITY ANALYSIS', 'Investor Income', 'ROI', 'Annualized');
@@ -244,7 +279,7 @@ export async function exportDealToExcel(
     }
   }
 
-  // Generate and download
+  // Download
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -252,7 +287,8 @@ export async function exportDealToExcel(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const filename = (meta.dealName || 'spec-home-deal').replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '_');
+  const safeName = sanitizeForExcel(meta.dealName || 'spec-home-deal');
+  const filename = safeName.replace(/[^a-zA-Z0-9-_ ]/g, '').replace(/\s+/g, '_') || 'spec-home-deal';
   a.download = `${filename}_ProForma.xlsx`;
   a.click();
   URL.revokeObjectURL(url);

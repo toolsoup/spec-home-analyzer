@@ -10,3 +10,15 @@ export function parseNum(raw: string, fallback: number): number {
   if (!Number.isFinite(n)) return fallback;
   return n;
 }
+
+/**
+ * Sanitize a string for safe insertion into an Excel cell.
+ * Prevents formula injection by prefixing dangerous leading characters
+ * with a single quote (which Excel treats as a text prefix).
+ */
+export function sanitizeForExcel(value: string): string {
+  if (/^[=+\-@\t\r]/.test(value)) {
+    return "'" + value;
+  }
+  return value;
+}

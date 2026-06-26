@@ -1,14 +1,14 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useRef } from 'react';
 import type { DealInputs, DealMeta, Scenario } from './types';
 import { DEFAULT_INPUTS } from './defaults';
 import { calculate, runSensitivity } from './calc';
 import { fmtCurrency, fmtPercent, fmtPerSqFt } from './format';
 import { clamp, parseNum } from './validate';
-import { loadScenarios, saveScenario, deleteScenario } from './scenarios';
-// Lazy-load ExcelJS only when user clicks Export (saves ~900KB from initial bundle)
+import { loadScenarios, saveScenario, deleteScenario, renameScenario } from './scenarios';
+import ShowWork from './ShowWork';
+
 const exportDealToExcel = (...args: Parameters<typeof import('./exportExcel').exportDealToExcel>) =>
   import('./exportExcel').then((mod) => mod.exportDealToExcel(...args));
-import ShowWork from './ShowWork';
 
 const DEFAULT_META: DealMeta = {
   dealName: '',
@@ -27,6 +27,7 @@ function NumField({
   max = 100_000_000,
   step,
   helpText,
+  disabled,
 }: {
   label: string;
   value: number;
@@ -37,16 +38,24 @@ function NumField({
   max?: number;
   step?: number;
   helpText?: string;
+  disabled?: boolean;
 }) {
   const [raw, setRaw] = useState(String(value));
   const [focused, setFocused] = useState(false);
+  const prevValueRef = useRef(value);
+
+  // Sync raw state when value changes externally (e.g. scenario load)
+  if (prevValueRef.current !== value && !focused) {
+    setRaw(String(value));
+    prevValueRef.current = value;
+  }
 
   const display = focused ? raw : String(value);
 
   return (
     <div className="flex flex-col gap-1">
       <label className="text-sm font-medium text-gray-700">{label}</label>
-      <div className="flex items-center border border-gray-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 bg-white">
+      <div className={`flex items-center border border-gray-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 ${disabled ? 'bg-gray-100' : 'bg-white'}`}>
         {prefix && (
           <span className="px-2 text-gray-500 bg-gray-50 border-r border-gray-300 py-2 text-sm">
             {prefix}
@@ -57,7 +66,8 @@ function NumField({
           inputMode="decimal"
           value={display}
           step={step}
-          className="w-full px-3 py-2 text-sm text-gray-900 focus:outline-none"
+          disabled={disabled}
+          className={`w-full px-3 py-2 text-sm focus:outline-none ${disabled ? 'text-gray-500 bg-gray-100 cursor-not-allowed' : 'text-gray-900'}`}
           onFocus={() => {
             setFocused(true);
             setRaw(String(value));
@@ -160,10 +170,12 @@ function MetricCard({
   label,
   value,
   color,
+  large,
 }: {
   label: string;
   value: string;
   color?: 'green' | 'red' | 'amber' | 'default';
+  large?: boolean;
 }) {
   const colorClass =
     color === 'green'
@@ -179,7 +191,7 @@ function MetricCard({
       <div className="text-xs font-medium uppercase tracking-wider opacity-70 mb-1">
         {label}
       </div>
-      <div className="text-xl font-bold">{value}</div>
+      <div className={`font-bold ${large ? 'text-2xl' : 'text-xl'}`}>{value}</div>
     </div>
   );
 }
@@ -202,7 +214,10 @@ export default function App() {
   const [showDetails, setShowDetails] = useState(false);
   const [showWork, setShowWork] = useState(false);
   const [scenarios, setScenarios] = useState<Scenario[]>(loadScenarios);
+  const [activeScenario, setActiveScenario] = useState<string | null>(null);
   const [scenarioName, setScenarioName] = useState('');
+  const [editingName, setEditingName] = useState<string | null>(null);
+  const [editNameValue, setEditNameValue] = useState('');
 
   const set = useCallback(
     <K extends keyof DealInputs>(key: K, val: DealInputs[K]) => {
@@ -225,21 +240,48 @@ export default function App() {
     const name = scenarioName.trim();
     if (!name) return;
     setScenarios(saveScenario(name, inputs, meta));
+    setActiveScenario(name);
     setScenarioName('');
+  };
+
+  const handleSaveActive = () => {
+    if (!activeScenario) return;
+    setScenarios(saveScenario(activeScenario, inputs, meta));
   };
 
   const handleLoad = (s: Scenario) => {
     setInputs({ ...s.inputs });
     if (s.meta) setMeta({ ...s.meta });
+    setActiveScenario(s.name);
+    setScenarioName('');
   };
 
   const handleDelete = (name: string) => {
     setScenarios(deleteScenario(name));
+    if (activeScenario === name) setActiveScenario(null);
+  };
+
+  const handleStartRename = (name: string) => {
+    setEditingName(name);
+    setEditNameValue(name);
+  };
+
+  const handleFinishRename = () => {
+    if (!editingName) return;
+    const newName = editNameValue.trim();
+    if (!newName || newName === editingName) {
+      setEditingName(null);
+      return;
+    }
+    setScenarios(renameScenario(editingName, newName));
+    if (activeScenario === editingName) setActiveScenario(newName);
+    setEditingName(null);
   };
 
   const handleReset = () => {
     setInputs({ ...DEFAULT_INPUTS });
     setMeta({ ...DEFAULT_META });
+    setActiveScenario(null);
   };
 
   const handleExport = () => {
@@ -248,7 +290,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* Header */}
       <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
         <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between flex-wrap gap-2">
           <div>
@@ -257,6 +298,11 @@ export default function App() {
             </h1>
             <p className="text-xs text-gray-500">
               Model spec development deals — all math runs in your browser
+              {activeScenario && (
+                <span className="ml-2 text-blue-600 font-medium">
+                  — {activeScenario}
+                </span>
+              )}
             </p>
           </div>
           <div className="flex gap-2">
@@ -282,9 +328,7 @@ export default function App() {
           <div className="lg:col-span-5 space-y-6">
             {/* Deal Info */}
             <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
-              <h2 className="text-lg font-semibold text-gray-900">
-                Deal Info
-              </h2>
+              <h2 className="text-lg font-semibold text-gray-900">Deal Info</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <TextField
                   label="Deal Name"
@@ -296,7 +340,7 @@ export default function App() {
                   label="Address"
                   value={meta.address}
                   onChange={(v) => setM('address', v)}
-                  placeholder="e.g. 123 Main St, Anytown"
+                  placeholder="e.g. 123 Main St, Bella Vista"
                 />
                 <TextField
                   label="Date"
@@ -315,9 +359,7 @@ export default function App() {
 
             {/* Basic Inputs */}
             <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
-              <h2 className="text-lg font-semibold text-gray-900">
-                Deal Inputs
-              </h2>
+              <h2 className="text-lg font-semibold text-gray-900">Deal Inputs</h2>
               <Section title="Property">
                 <NumField
                   label="Lot Price"
@@ -341,14 +383,25 @@ export default function App() {
                   suffix="/sf"
                   min={1}
                   max={1000}
+                  helpText="Includes site work, permits, impact fees, utility taps"
                 />
                 <NumField
-                  label="Timeline"
+                  label="Timeline / Loan Term"
                   value={inputs.timelineMonths}
                   onChange={(v) => set('timelineMonths', v)}
                   suffix="months"
                   min={1}
                   max={60}
+                  helpText={results.totalHoldingMonths > 12 ? '1% extension fee applies (total hold > 12 mo)' : undefined}
+                />
+                <NumField
+                  label="Days on Market"
+                  value={inputs.daysOnMarket}
+                  onChange={(v) => set('daysOnMarket', v)}
+                  suffix="days"
+                  min={0}
+                  max={365}
+                  helpText="Post-completion holding. Loan is 100% drawn — no carry factor discount."
                 />
               </Section>
 
@@ -418,34 +471,121 @@ export default function App() {
                         onChange={(v) => set('engineeringFee', v)}
                         prefix="$"
                       />
-                      <NumField
-                        label="Architecture"
-                        value={inputs.architectureFee}
-                        onChange={(v) => set('architectureFee', v)}
-                        prefix="$"
-                      />
+                      <div className="sm:col-span-2 space-y-2">
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-medium text-gray-700">Architecture</span>
+                          <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+                            <input
+                              type="radio"
+                              checked={inputs.architectureMode === 'perSqFt'}
+                              onChange={() => set('architectureMode', 'perSqFt')}
+                              className="accent-blue-600"
+                            />
+                            Per sq ft
+                          </label>
+                          <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+                            <input
+                              type="radio"
+                              checked={inputs.architectureMode === 'flat'}
+                              onChange={() => set('architectureMode', 'flat')}
+                              className="accent-blue-600"
+                            />
+                            Flat fee
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {inputs.architectureMode === 'perSqFt' ? (
+                            <NumField
+                              label="Architecture $/sf"
+                              value={inputs.architecturePerSqFt}
+                              onChange={(v) => set('architecturePerSqFt', v)}
+                              prefix="$"
+                              suffix="/sf"
+                              min={0}
+                              max={50}
+                              step={0.05}
+                              helpText={`= ${fmtCurrency(inputs.architecturePerSqFt * inputs.houseSqFt)} for ${inputs.houseSqFt.toLocaleString()} sf`}
+                            />
+                          ) : (
+                            <NumField
+                              label="Architecture Fee"
+                              value={inputs.architectureFee}
+                              onChange={(v) => set('architectureFee', v)}
+                              prefix="$"
+                            />
+                          )}
+                        </div>
+                      </div>
                       <NumField
                         label="Perc Test"
                         value={inputs.percTest}
                         onChange={(v) => set('percTest', v)}
                         prefix="$"
                       />
-                      <NumField
-                        label="Permits / Impact / Utility Tap"
-                        value={inputs.permits}
-                        onChange={(v) => set('permits', v)}
-                        prefix="$"
-                      />
                     </Section>
                   </div>
 
-                  <Section title="Hard & Holding Costs">
+                  <Section title="Carrying Costs — POA & Property Tax">
                     <NumField
-                      label="Site Work"
-                      value={inputs.siteWork}
-                      onChange={(v) => set('siteWork', v)}
+                      label="POA/HOA Monthly Assessment"
+                      value={inputs.poaMonthly}
+                      onChange={(v) => set('poaMonthly', v)}
                       prefix="$"
+                      suffix="/mo"
+                      helpText="Bella Vista improved lot rate (water meter during build). Unimproved/raw land is ~$16–17/mo."
                     />
+                    <div className="flex flex-col gap-1">
+                      <label className="text-sm font-medium text-gray-700">
+                        Property Tax Basis
+                      </label>
+                      <select
+                        value={inputs.taxBasis}
+                        onChange={(e) => set('taxBasis', e.target.value as 'lot' | 'resale')}
+                        className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                      >
+                        <option value="lot">Lot purchase price (default)</option>
+                        <option value="resale">Completed resale value (conservative)</option>
+                      </select>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Builds under 12 months are usually not reassessed before sale, so the lot basis reflects what actually hits at closing. Resale basis is the conservative estimate.
+                      </p>
+                    </div>
+                    <NumField
+                      label="Assessment Ratio"
+                      value={inputs.assessmentRatio}
+                      onChange={() => {}}
+                      suffix="% (Arkansas)"
+                      disabled
+                      helpText="Fixed at 20% for Arkansas residential property"
+                    />
+                    <NumField
+                      label="Total Millage Rate"
+                      value={inputs.millageRate}
+                      onChange={(v) => set('millageRate', v)}
+                      suffix="mills"
+                      min={0}
+                      max={200}
+                      step={0.01}
+                      helpText="Default 62.23 is Bella Vista / Bentonville School District. Verify the exact rate for your parcel."
+                    />
+                    <div className="sm:col-span-2 bg-gray-50 rounded-lg px-3 py-2 text-sm text-gray-600 space-y-1">
+                      <div className="flex justify-between">
+                        <span>Annual property tax</span>
+                        <span className="font-mono">{fmtCurrency(results.annualPropertyTax)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Monthly carrying (POA + tax)</span>
+                        <span className="font-mono">{fmtCurrency(results.monthlyCarrying)}/mo</span>
+                      </div>
+                      <div className="flex justify-between font-semibold text-gray-900">
+                        <span>Total carrying ({inputs.timelineMonths} mo)</span>
+                        <span className="font-mono">{fmtCurrency(results.totalCarryingCosts)}</span>
+                      </div>
+                      <p className="text-xs text-gray-500 pt-1">No homestead credit applied — spec builds held by an entity do not qualify.</p>
+                    </div>
+                  </Section>
+
+                  <Section title="Other Costs">
                     <NumField
                       label="Lot Closing Costs"
                       value={inputs.lotClosingPercent}
@@ -461,13 +601,6 @@ export default function App() {
                       suffix="% of hard cost"
                       max={30}
                       step={0.5}
-                    />
-                    <NumField
-                      label="Monthly Holding Costs"
-                      value={inputs.monthlyHolding}
-                      onChange={(v) => set('monthlyHolding', v)}
-                      prefix="$"
-                      suffix="/mo"
                     />
                   </Section>
 
@@ -500,28 +633,12 @@ export default function App() {
 
                   <Section title="Financing">
                     <NumField
-                      label="Loan to Cost (LTC)"
-                      value={inputs.ltcPercent}
-                      onChange={(v) => set('ltcPercent', v)}
-                      suffix="%"
-                      max={100}
-                      helpText="Percent of total project cost the lender will fund"
-                    />
-                    <NumField
                       label="Construction Loan Rate"
                       value={inputs.annualRate}
                       onChange={(v) => set('annualRate', v)}
                       suffix="% annual"
                       max={25}
                       step={0.25}
-                    />
-                    <NumField
-                      label="Loan Term"
-                      value={inputs.loanTermMonths}
-                      onChange={(v) => set('loanTermMonths', v)}
-                      suffix="months"
-                      min={1}
-                      max={60}
                     />
                     <NumField
                       label="Loan Points"
@@ -546,21 +663,19 @@ export default function App() {
                       <select
                         value={inputs.interestCarryTreatment}
                         onChange={(e) =>
-                          set(
-                            'interestCarryTreatment',
-                            e.target.value as 'outOfPocket' | 'capitalized',
-                          )
+                          set('interestCarryTreatment', e.target.value as 'outOfPocket' | 'capitalized')
                         }
                         className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                       >
-                        <option value="outOfPocket">
-                          Paid out of pocket (default)
-                        </option>
-                        <option value="capitalized">
-                          Capitalized into cost
-                        </option>
+                        <option value="capitalized">Capitalized into cost (default)</option>
+                        <option value="outOfPocket">Paid out of pocket</option>
                       </select>
                     </div>
+                    {results.totalHoldingMonths > 12 && (
+                      <div className="sm:col-span-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                        1% loan extension fee applies — total holding period ({results.totalHoldingMonths.toFixed(1)} mo) exceeds 12-month base term. Extension covers 6 additional months.
+                      </div>
+                    )}
                   </Section>
 
                   <Section title="Deal Terms">
@@ -582,47 +697,88 @@ export default function App() {
               )}
             </div>
 
-            {/* Scenario Save/Load */}
+            {/* Scenarios */}
             <div className="bg-white rounded-xl border border-gray-200 p-5 space-y-3">
               <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
                 Saved Scenarios
               </h3>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Scenario name"
-                  value={scenarioName}
-                  onChange={(e) => setScenarioName(e.target.value)}
-                  maxLength={60}
-                  className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
-                <button
-                  onClick={handleSave}
-                  disabled={!scenarioName.trim()}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  Save
-                </button>
+
+              {/* Save controls */}
+              <div className="space-y-2">
+                {activeScenario && (
+                  <button
+                    onClick={handleSaveActive}
+                    className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors"
+                  >
+                    Save Changes to "{activeScenario}"
+                  </button>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder={activeScenario ? 'Save as new name...' : 'Scenario name'}
+                    value={scenarioName}
+                    onChange={(e) => setScenarioName(e.target.value)}
+                    maxLength={60}
+                    className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  />
+                  <button
+                    onClick={handleSave}
+                    disabled={!scenarioName.trim()}
+                    className="px-4 py-2 bg-gray-700 text-white rounded-lg text-sm font-medium hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {activeScenario ? 'Save As' : 'Save'}
+                  </button>
+                </div>
               </div>
+
+              {/* Scenario list */}
               {scenarios.length > 0 && (
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
                   {scenarios.map((s) => (
                     <div
                       key={s.name}
-                      className="flex items-center justify-between bg-gray-50 rounded-lg px-3 py-2"
+                      className={`flex items-center justify-between rounded-lg px-3 py-2 ${activeScenario === s.name ? 'bg-blue-50 border border-blue-200' : 'bg-gray-50'}`}
                     >
-                      <button
-                        onClick={() => handleLoad(s)}
-                        className="text-sm text-blue-600 hover:text-blue-800 font-medium truncate text-left flex-1"
-                      >
-                        {s.name}
-                      </button>
-                      <button
-                        onClick={() => handleDelete(s.name)}
-                        className="text-xs text-red-500 hover:text-red-700 ml-2 shrink-0"
-                      >
-                        Delete
-                      </button>
+                      {editingName === s.name ? (
+                        <input
+                          type="text"
+                          value={editNameValue}
+                          onChange={(e) => setEditNameValue(e.target.value)}
+                          onBlur={handleFinishRename}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleFinishRename();
+                            if (e.key === 'Escape') setEditingName(null);
+                          }}
+                          maxLength={60}
+                          autoFocus
+                          className="flex-1 text-sm px-2 py-0.5 border border-blue-300 rounded focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        />
+                      ) : (
+                        <button
+                          onClick={() => handleLoad(s)}
+                          className={`text-sm font-medium truncate text-left flex-1 ${activeScenario === s.name ? 'text-blue-700' : 'text-blue-600 hover:text-blue-800'}`}
+                        >
+                          {s.name}
+                        </button>
+                      )}
+                      <div className="flex gap-2 ml-2 shrink-0">
+                        {editingName !== s.name && (
+                          <button
+                            onClick={() => handleStartRename(s.name)}
+                            className="text-xs text-gray-500 hover:text-gray-700"
+                            title="Rename"
+                          >
+                            Rename
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleDelete(s.name)}
+                          className="text-xs text-red-500 hover:text-red-700"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -632,8 +788,15 @@ export default function App() {
 
           {/* RIGHT: Results */}
           <div className="lg:col-span-7 space-y-6">
-            {/* Primary Metrics */}
+            {/* Sale Price + Primary Metrics */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-3">
+                <MetricCard
+                  label="Total Sale Price"
+                  value={fmtCurrency(results.salePrice)}
+                  large
+                />
+              </div>
               <MetricCard
                 label="Builder Gross Income"
                 value={fmtCurrency(results.builderGrossIncome)}
@@ -665,7 +828,7 @@ export default function App() {
               />
             </div>
 
-            {/* Top Tier Metrics */}
+            {/* Key Metrics */}
             <div className="bg-white rounded-xl border border-gray-200 p-5">
               <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">
                 Key Metrics
@@ -694,9 +857,8 @@ export default function App() {
                   color={marginColor(results.grossMarginPercent)}
                 />
                 <MetricCard
-                  label="Margin of Safety"
-                  value={fmtPercent(results.marginOfSafety)}
-                  color={results.marginOfSafety >= 0.15 ? 'green' : results.marginOfSafety >= 0.08 ? 'amber' : 'red'}
+                  label="Loan-to-Cost"
+                  value={fmtPercent(results.derivedLTC)}
                 />
               </div>
             </div>
@@ -706,19 +868,50 @@ export default function App() {
               <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">
                 Cost Waterfall
               </h3>
+
+              <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+                Investor Equity
+              </div>
               <div className="divide-y divide-gray-100">
                 <WaterfallRow label="Lot Price" value={inputs.lotPrice} indent />
                 <WaterfallRow label="Lot Closing" value={results.lotClosing} indent />
-                <WaterfallRow label="Soft Costs" value={results.softCosts} indent />
-                <WaterfallRow label="Hard Build Cost" value={results.hardCost} indent />
-                <WaterfallRow label="Site Work" value={inputs.siteWork} indent />
-                <WaterfallRow label="Contingency" value={results.contingency} indent />
-                <WaterfallRow label="Holding Costs" value={results.holdingCosts} indent />
                 <WaterfallRow label="Builder Fee" value={inputs.builderFee} indent />
+                <WaterfallRow label="Soft Costs" value={results.softCosts} indent />
+              </div>
+
+              <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider mt-4 mb-2">
+                Construction Loan
+              </div>
+              <div className="divide-y divide-gray-100">
+                <WaterfallRow label="Hard Build Cost" value={results.hardCost} indent />
+                <WaterfallRow label="Contingency" value={results.contingency} indent />
+                <WaterfallRow label={`Carrying Costs (${inputs.timelineMonths} mo)`} value={results.totalCarryingCosts} indent />
+              </div>
+
+              <div className="divide-y divide-gray-100 mt-1">
                 <WaterfallRow label="Total Project Cost" value={results.totalProjectCost} bold border />
+              </div>
+
+              <div className="mt-4 divide-y divide-gray-100">
                 <WaterfallRow label="Loan Points" value={results.loanPointsCost} indent />
-                <WaterfallRow label="Interest Carry" value={results.interestCarry} indent />
+                <WaterfallRow label="Construction Interest" value={results.constructionInterest} indent />
+                {results.extensionFee > 0 && (
+                  <WaterfallRow label="Extension Fee (1%)" value={results.extensionFee} indent />
+                )}
                 <WaterfallRow label="Total Financing Cost" value={results.totalFinancingCost} bold border />
+              </div>
+
+              {/* Days on Market */}
+              <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider mt-4 mb-2">
+                Days on Market ({inputs.daysOnMarket} days)
+              </div>
+              <div className="divide-y divide-gray-100">
+                <WaterfallRow label="DOM Carrying (POA + tax)" value={results.domCarrying} indent />
+                <WaterfallRow label="DOM Interest (100% drawn)" value={results.domInterest} indent />
+                <WaterfallRow label="Total DOM Costs" value={results.totalDOMCosts} bold border />
+              </div>
+
+              <div className="divide-y divide-gray-100 mt-1">
                 <WaterfallRow label="All-In Cost" value={results.allInCost} bold border />
               </div>
 
@@ -783,47 +976,28 @@ export default function App() {
                   <thead>
                     <tr className="text-left text-gray-500 border-b border-gray-200">
                       <th className="pb-2 pr-4 font-medium">Stress Case</th>
-                      <th className="pb-2 px-4 font-medium text-right">
-                        Investor Income
-                      </th>
+                      <th className="pb-2 px-4 font-medium text-right">Investor Income</th>
                       <th className="pb-2 px-4 font-medium text-right">ROI</th>
-                      <th className="pb-2 pl-4 font-medium text-right">
-                        Annualized
-                      </th>
+                      <th className="pb-2 pl-4 font-medium text-right">Annualized</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr className="border-b border-gray-100 text-gray-700">
                       <td className="py-2 pr-4 font-medium">Base case</td>
-                      <td className="py-2 px-4 text-right font-mono">
-                        {fmtCurrency(results.investorGrossIncome)}
-                      </td>
-                      <td className="py-2 px-4 text-right font-mono">
-                        {fmtPercent(results.investorROI)}
-                      </td>
-                      <td className="py-2 pl-4 text-right font-mono">
-                        {fmtPercent(results.annualizedROI)}
-                      </td>
+                      <td className="py-2 px-4 text-right font-mono">{fmtCurrency(results.investorGrossIncome)}</td>
+                      <td className="py-2 px-4 text-right font-mono">{fmtPercent(results.investorROI)}</td>
+                      <td className="py-2 pl-4 text-right font-mono">{fmtPercent(results.annualizedROI)}</td>
                     </tr>
                     {sensitivity.map((s) => (
-                      <tr
-                        key={s.label}
-                        className="border-b border-gray-100 text-gray-700"
-                      >
+                      <tr key={s.label} className="border-b border-gray-100 text-gray-700">
                         <td className="py-2 pr-4">{s.label}</td>
-                        <td
-                          className={`py-2 px-4 text-right font-mono ${s.investorGrossIncome < 0 ? 'text-red-600' : ''}`}
-                        >
+                        <td className={`py-2 px-4 text-right font-mono ${s.investorGrossIncome < 0 ? 'text-red-600' : ''}`}>
                           {fmtCurrency(s.investorGrossIncome)}
                         </td>
-                        <td
-                          className={`py-2 px-4 text-right font-mono ${s.investorROI < 0 ? 'text-red-600' : ''}`}
-                        >
+                        <td className={`py-2 px-4 text-right font-mono ${s.investorROI < 0 ? 'text-red-600' : ''}`}>
                           {fmtPercent(s.investorROI)}
                         </td>
-                        <td
-                          className={`py-2 pl-4 text-right font-mono ${s.annualizedROI < 0 ? 'text-red-600' : ''}`}
-                        >
+                        <td className={`py-2 pl-4 text-right font-mono ${s.annualizedROI < 0 ? 'text-red-600' : ''}`}>
                           {fmtPercent(s.annualizedROI)}
                         </td>
                       </tr>

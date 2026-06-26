@@ -10,15 +10,19 @@ export interface DealInputs {
 
   // Soft costs
   engineeringFee: number;
+  architectureMode: 'perSqFt' | 'flat';
+  architecturePerSqFt: number;
   architectureFee: number;
   percTest: number;
-  permits: number;
 
-  // Other hard/holding
-  siteWork: number;
+  // Carrying costs
   lotClosingPercent: number;
   contingencyPercent: number;
-  monthlyHolding: number;
+  poaMonthly: number;
+  taxBasis: 'lot' | 'resale';
+  assessmentRatio: number;
+  millageRate: number;
+  daysOnMarket: number;
 
   // Sale costs
   realtorPercent: number;
@@ -26,9 +30,7 @@ export interface DealInputs {
   concessionPercent: number;
 
   // Financing
-  ltcPercent: number;
   annualRate: number;
-  loanTermMonths: number;
   loanPointsPercent: number;
   carryFactor: number;
   interestCarryTreatment: 'outOfPocket' | 'capitalized';
@@ -40,17 +42,34 @@ export interface DealInputs {
 
 export interface DealResults {
   // Cost buildup
+  architectureCost: number;
   hardCost: number;
   softCosts: number;
   lotClosing: number;
   contingency: number;
-  holdingCosts: number;
+
+  // Carrying costs breakdown
+  annualPropertyTax: number;
+  monthlyPropertyTax: number;
+  monthlyCarrying: number;
+  constructionCarrying: number;
+  totalCarryingCosts: number;
+
+  // Days on market
+  domMonths: number;
+  domCarrying: number;
+  domInterest: number;
+  totalDOMCosts: number;
+  totalHoldingMonths: number;
+
   totalProjectCost: number;
 
   // Financing
   loanAmount: number;
+  derivedLTC: number;
   loanPointsCost: number;
-  interestCarry: number;
+  constructionInterest: number;
+  extensionFee: number;
   totalFinancingCost: number;
 
   // All in
