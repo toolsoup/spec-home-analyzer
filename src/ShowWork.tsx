@@ -32,13 +32,183 @@ function Step({
   );
 }
 
-export default function ShowWork({
-  inputs: i,
-  results: r,
-}: {
-  inputs: DealInputs;
-  results: DealResults;
-}) {
+function SimpleShowWork({ inputs: i, results: r }: { inputs: DealInputs; results: DealResults }) {
+  const cashOnCash = r.investorCashOutlay > 0 ? r.investorGrossIncome / r.investorCashOutlay : 0;
+
+  return (
+    <div className="space-y-1">
+      {/* Variable Definitions */}
+      <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+        Variable Definitions
+      </h4>
+      <div className="bg-gray-50 rounded-lg px-4 py-3 mb-4 space-y-1.5 text-sm">
+        <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          <span className="font-mono font-semibold text-gray-700">buildSqft</span>
+          <span className="text-gray-600">= {n(i.houseSqFt)} sf &mdash; heated/cooled square footage (HVAC)</span>
+
+          <span className="font-mono font-semibold text-gray-700">buildCostPerSqft</span>
+          <span className="text-gray-600">= ${n(i.buildCostPerSqFt)}/sf &mdash; all-in construction cost including builder fee</span>
+
+          <span className="font-mono font-semibold text-gray-700">landBasis</span>
+          <span className="text-gray-600">= {fmtCurrency(i.lotPrice)} &mdash; lot acquisition cost</span>
+
+          <span className="font-mono font-semibold text-gray-700">softCosts</span>
+          <span className="text-gray-600">= {fmtCurrency(i.softCostFlat)} &mdash; architectural plans, engineering, etc.</span>
+
+          <span className="font-mono font-semibold text-gray-700">annualRate</span>
+          <span className="text-gray-600">= {n2(i.annualRate)}% &mdash; construction loan annual interest rate</span>
+
+          <span className="font-mono font-semibold text-gray-700">timelineMonths</span>
+          <span className="text-gray-600">= {i.timelineMonths} months &mdash; construction / loan term</span>
+
+          <span className="font-mono font-semibold text-gray-700">carryFactor</span>
+          <span className="text-gray-600">= {n2(i.carryFactor)}% &mdash; avg % of loan drawn (staged draws)</span>
+
+          <span className="font-mono font-semibold text-gray-700">salePricePerSqft</span>
+          <span className="text-gray-600">= ${n(i.resalePerSqFt)}/sf &mdash; expected sale price per square foot</span>
+
+          <span className="font-mono font-semibold text-gray-700">realtorPercent</span>
+          <span className="text-gray-600">= {n2(i.realtorPercent)}% &mdash; realtor commission on sale</span>
+
+          <span className="font-mono font-semibold text-gray-700">closingPercent</span>
+          <span className="text-gray-600">= {n2(i.sellerClosingPercent)}% &mdash; seller closing costs on sale</span>
+
+          <span className="font-mono font-semibold text-gray-700">investorSplit</span>
+          <span className="text-gray-600">= {i.investorSplitPercent}% &mdash; investor&rsquo;s share of net profit</span>
+        </div>
+      </div>
+
+      {/* Cost Build-Up */}
+      <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+        Cost Build-Up
+      </h4>
+
+      <Step
+        label="Build Cost"
+        formula="buildSqft x buildCostPerSqft"
+        work={`${n(i.houseSqFt)} sf x $${n(i.buildCostPerSqFt)}/sf`}
+        result={fmtCurrency(r.hardCost)}
+      />
+
+      <Step
+        label="Soft Costs"
+        formula="Flat amount (architectural plans, etc.)"
+        work={fmtCurrency(i.softCostFlat)}
+        result={fmtCurrency(r.softCosts)}
+      />
+
+      <Step
+        label="Loan Amount (funds build cost)"
+        formula="buildCost + constructionCarrying"
+        work={`${fmtCurrency(r.hardCost)} + ${fmtCurrency(r.constructionCarrying)}`}
+        result={fmtCurrency(r.loanAmount)}
+      />
+
+      <Step
+        label="Interest Carry"
+        formula="loanAmount x annualRate x (timelineMonths / 12) x carryFactor"
+        work={`${fmtCurrency(r.loanAmount)} x ${n2(i.annualRate)}% x (${i.timelineMonths}/12) x ${n2(i.carryFactor)}%`}
+        result={fmtCurrency(r.constructionInterest)}
+      />
+
+      <Step
+        label="All-In Costs"
+        formula="buildCost + landBasis + softCosts + interestCarry"
+        work={`${fmtCurrency(r.hardCost)} + ${fmtCurrency(i.lotPrice)} + ${fmtCurrency(r.softCosts)} + ${fmtCurrency(r.constructionInterest)}`}
+        result={fmtCurrency(r.allInCost)}
+      />
+
+      {/* Sale */}
+      <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mt-4 mb-2">
+        Sale
+      </h4>
+
+      <Step
+        label="Sale Price"
+        formula="salePricePerSqft x buildSqft"
+        work={`$${n(i.resalePerSqFt)}/sf x ${n(i.houseSqFt)} sf`}
+        result={fmtCurrency(r.salePrice)}
+      />
+
+      <Step
+        label="Realtor Fee"
+        formula="salePrice x realtorPercent"
+        work={`${fmtCurrency(r.salePrice)} x ${n2(i.realtorPercent)}%`}
+        result={fmtCurrency(r.realtorFee)}
+      />
+
+      <Step
+        label="Closing Costs"
+        formula="salePrice x closingPercent"
+        work={`${fmtCurrency(r.salePrice)} x ${n2(i.sellerClosingPercent)}%`}
+        result={fmtCurrency(r.sellerClosing)}
+      />
+
+      <Step
+        label="Net Sale Proceeds"
+        formula="salePrice - realtorFee - closingCosts"
+        work={`${fmtCurrency(r.salePrice)} - ${fmtCurrency(r.realtorFee)} - ${fmtCurrency(r.sellerClosing)}`}
+        result={fmtCurrency(r.netSaleProceeds)}
+      />
+
+      <Step
+        label="Net Profit Before Taxes"
+        formula="netSaleProceeds - allInCosts"
+        work={`${fmtCurrency(r.netSaleProceeds)} - ${fmtCurrency(r.allInCost)}`}
+        result={fmtCurrency(r.projectProfit)}
+      />
+
+      {/* Returns */}
+      <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mt-4 mb-2">
+        Returns
+      </h4>
+
+      <Step
+        label="Yield on Risk"
+        formula="netProfit / allInCosts"
+        work={`${fmtCurrency(r.projectProfit)} / ${fmtCurrency(r.allInCost)}`}
+        result={fmtPercent(r.yieldOnRisk)}
+      />
+
+      <Step
+        label={`${i.investorSplitPercent}/${100 - i.investorSplitPercent} Profit Split`}
+        formula="netProfit x investorSplit"
+        work={`${fmtCurrency(r.projectProfit)} x ${i.investorSplitPercent}%`}
+        result={fmtCurrency(r.investorGrossIncome)}
+      />
+
+      <Step
+        label="Total Cash Required (Investor Equity)"
+        formula="landBasis + softCosts"
+        work={`${fmtCurrency(i.lotPrice)} + ${fmtCurrency(r.softCosts)}`}
+        result={fmtCurrency(r.investorCashOutlay)}
+      />
+
+      <Step
+        label="Cash on Cash Return"
+        formula="profitSplit / totalCashRequired"
+        work={`${fmtCurrency(r.investorGrossIncome)} / ${fmtCurrency(r.investorCashOutlay)}`}
+        result={fmtPercent(cashOnCash)}
+      />
+
+      <Step
+        label="Equity Multiple"
+        formula="(totalCashRequired + profitSplit) / totalCashRequired"
+        work={`(${fmtCurrency(r.investorCashOutlay)} + ${fmtCurrency(r.investorGrossIncome)}) / ${fmtCurrency(r.investorCashOutlay)}`}
+        result={`${r.equityMultiple.toFixed(2)}x`}
+      />
+
+      <Step
+        label="LTV"
+        formula="allInCosts / salePrice"
+        work={`${fmtCurrency(r.allInCost)} / ${fmtCurrency(r.salePrice)}`}
+        result={fmtPercent(r.ltv)}
+      />
+    </div>
+  );
+}
+
+function AdvancedShowWork({ inputs: i, results: r }: { inputs: DealInputs; results: DealResults }) {
   const builderSplitPct = 100 - i.investorSplitPercent;
   const saleCostRate = i.realtorPercent + i.sellerClosingPercent + i.concessionPercent;
   const taxBasisValue = i.taxBasis === 'lot' ? i.lotPrice : r.salePrice;
@@ -52,17 +222,17 @@ export default function ShowWork({
 
       <Step
         label="Hard Build Cost"
-        formula="houseSqFt × buildCostPerSqFt (includes site work, permits, impact fees)"
-        work={`${n(i.houseSqFt)} sf × $${n(i.buildCostPerSqFt)}/sf`}
+        formula="houseSqFt x buildCostPerSqFt (includes site work, permits, impact fees)"
+        work={`${n(i.houseSqFt)} sf x $${n(i.buildCostPerSqFt)}/sf`}
         result={fmtCurrency(r.hardCost)}
       />
 
       <Step
         label="Architecture Cost"
-        formula={i.architectureMode === 'perSqFt' ? 'architecturePerSqFt × houseSqFt' : 'Flat fee'}
+        formula={i.architectureMode === 'perSqFt' ? 'architecturePerSqFt x houseSqFt' : 'Flat fee'}
         work={
           i.architectureMode === 'perSqFt'
-            ? `$${n2(i.architecturePerSqFt)}/sf × ${n(i.houseSqFt)} sf`
+            ? `$${n2(i.architecturePerSqFt)}/sf x ${n(i.houseSqFt)} sf`
             : fmtCurrency(i.architectureFee)
         }
         result={fmtCurrency(r.architectureCost)}
@@ -77,15 +247,15 @@ export default function ShowWork({
 
       <Step
         label="Lot Closing Costs"
-        formula="lotPrice × lotClosingPercent"
-        work={`${fmtCurrency(i.lotPrice)} × ${n2(i.lotClosingPercent)}%`}
+        formula="lotPrice x lotClosingPercent"
+        work={`${fmtCurrency(i.lotPrice)} x ${n2(i.lotClosingPercent)}%`}
         result={fmtCurrency(r.lotClosing)}
       />
 
       <Step
         label="Contingency"
-        formula="hardCost × contingencyPercent"
-        work={`${fmtCurrency(r.hardCost)} × ${n2(i.contingencyPercent)}%`}
+        formula="hardCost x contingencyPercent"
+        work={`${fmtCurrency(r.hardCost)} x ${n2(i.contingencyPercent)}%`}
         result={fmtCurrency(r.contingency)}
       />
 
@@ -95,8 +265,8 @@ export default function ShowWork({
 
       <Step
         label="Annual Property Tax"
-        formula={`${taxBasisLabel} × assessmentRatio × millageRate / 1000 (no homestead credit)`}
-        work={`${fmtCurrency(taxBasisValue)} × ${n2(i.assessmentRatio)}% × ${n2(i.millageRate)} / 1000`}
+        formula={`${taxBasisLabel} x assessmentRatio x millageRate / 1000 (no homestead credit)`}
+        work={`${fmtCurrency(taxBasisValue)} x ${n2(i.assessmentRatio)}% x ${n2(i.millageRate)} / 1000`}
         result={`${fmtCurrency(r.annualPropertyTax)}/yr (${fmtCurrency(r.monthlyPropertyTax)}/mo)`}
       />
 
@@ -109,8 +279,8 @@ export default function ShowWork({
 
       <Step
         label="Construction Carrying Costs"
-        formula="monthlyCarrying × timelineMonths"
-        work={`${fmtCurrency(r.monthlyCarrying)}/mo × ${i.timelineMonths} months`}
+        formula="monthlyCarrying x timelineMonths"
+        work={`${fmtCurrency(r.monthlyCarrying)}/mo x ${i.timelineMonths} months`}
         result={fmtCurrency(r.constructionCarrying)}
       />
 
@@ -148,15 +318,15 @@ export default function ShowWork({
 
       <Step
         label="Loan Points Cost"
-        formula="loanPointsPercent × loanAmount"
-        work={`${n2(i.loanPointsPercent)}% × ${fmtCurrency(r.loanAmount)}`}
+        formula="loanPointsPercent x loanAmount"
+        work={`${n2(i.loanPointsPercent)}% x ${fmtCurrency(r.loanAmount)}`}
         result={fmtCurrency(r.loanPointsCost)}
       />
 
       <Step
         label="Construction Interest"
-        formula="loanAmount × annualRate × (timelineMonths / 12) × carryFactor"
-        work={`${fmtCurrency(r.loanAmount)} × ${n2(i.annualRate)}% × (${i.timelineMonths}/12) × ${n2(i.carryFactor)}%`}
+        formula="loanAmount x annualRate x (timelineMonths / 12) x carryFactor"
+        work={`${fmtCurrency(r.loanAmount)} x ${n2(i.annualRate)}% x (${i.timelineMonths}/12) x ${n2(i.carryFactor)}%`}
         result={fmtCurrency(r.constructionInterest)}
       />
 
@@ -164,7 +334,7 @@ export default function ShowWork({
         <Step
           label="Loan Extension Fee"
           formula="1% of loanAmount (total holding exceeds 12 months)"
-          work={`1% × ${fmtCurrency(r.loanAmount)}`}
+          work={`1% x ${fmtCurrency(r.loanAmount)}`}
           result={fmtCurrency(r.extensionFee)}
         />
       )}
@@ -189,15 +359,15 @@ export default function ShowWork({
 
       <Step
         label="DOM Carrying Costs"
-        formula="monthlyCarrying × domMonths"
-        work={`${fmtCurrency(r.monthlyCarrying)}/mo × ${r.domMonths.toFixed(1)} months`}
+        formula="monthlyCarrying x domMonths"
+        work={`${fmtCurrency(r.monthlyCarrying)}/mo x ${r.domMonths.toFixed(1)} months`}
         result={fmtCurrency(r.domCarrying)}
       />
 
       <Step
         label="DOM Interest (100% drawn)"
-        formula="loanAmount × annualRate × (domMonths / 12)"
-        work={`${fmtCurrency(r.loanAmount)} × ${n2(i.annualRate)}% × (${r.domMonths.toFixed(1)}/12)`}
+        formula="loanAmount x annualRate x (domMonths / 12)"
+        work={`${fmtCurrency(r.loanAmount)} x ${n2(i.annualRate)}% x (${r.domMonths.toFixed(1)}/12)`}
         result={fmtCurrency(r.domInterest)}
       />
 
@@ -228,10 +398,10 @@ export default function ShowWork({
 
       <Step
         label="Sale Price"
-        formula={i.resaleMode === 'perSqFt' ? 'resalePerSqFt × houseSqFt' : 'Direct FMV'}
+        formula={i.resaleMode === 'perSqFt' ? 'resalePerSqFt x houseSqFt' : 'Direct FMV'}
         work={
           i.resaleMode === 'perSqFt'
-            ? `$${n(i.resalePerSqFt)}/sf × ${n(i.houseSqFt)} sf`
+            ? `$${n(i.resalePerSqFt)}/sf x ${n(i.houseSqFt)} sf`
             : fmtCurrency(i.resaleFMV)
         }
         result={fmtCurrency(r.salePrice)}
@@ -239,31 +409,31 @@ export default function ShowWork({
 
       <Step
         label="Realtor Fee"
-        formula="salePrice × realtorPercent"
-        work={`${fmtCurrency(r.salePrice)} × ${n2(i.realtorPercent)}%`}
+        formula="salePrice x realtorPercent"
+        work={`${fmtCurrency(r.salePrice)} x ${n2(i.realtorPercent)}%`}
         result={fmtCurrency(r.realtorFee)}
       />
 
       <Step
         label="Seller Closing Costs"
-        formula="salePrice × sellerClosingPercent"
-        work={`${fmtCurrency(r.salePrice)} × ${n2(i.sellerClosingPercent)}%`}
+        formula="salePrice x sellerClosingPercent"
+        work={`${fmtCurrency(r.salePrice)} x ${n2(i.sellerClosingPercent)}%`}
         result={fmtCurrency(r.sellerClosing)}
       />
 
       {i.concessionPercent > 0 && (
         <Step
           label="Buyer Concessions"
-          formula="salePrice × concessionPercent"
-          work={`${fmtCurrency(r.salePrice)} × ${n2(i.concessionPercent)}%`}
+          formula="salePrice x concessionPercent"
+          work={`${fmtCurrency(r.salePrice)} x ${n2(i.concessionPercent)}%`}
           result={fmtCurrency(r.concessions)}
         />
       )}
 
       <Step
         label="Net Sale Proceeds"
-        formula="salePrice − realtorFee − sellerClosing − concessions"
-        work={`${fmtCurrency(r.salePrice)} − ${fmtCurrency(r.realtorFee)} − ${fmtCurrency(r.sellerClosing)}${r.concessions > 0 ? ` − ${fmtCurrency(r.concessions)}` : ''}`}
+        formula="salePrice - realtorFee - sellerClosing - concessions"
+        work={`${fmtCurrency(r.salePrice)} - ${fmtCurrency(r.realtorFee)} - ${fmtCurrency(r.sellerClosing)}${r.concessions > 0 ? ` - ${fmtCurrency(r.concessions)}` : ''}`}
         result={fmtCurrency(r.netSaleProceeds)}
       />
 
@@ -273,22 +443,22 @@ export default function ShowWork({
 
       <Step
         label="Project Profit"
-        formula="netSaleProceeds − allInCost"
-        work={`${fmtCurrency(r.netSaleProceeds)} − ${fmtCurrency(r.allInCost)}`}
+        formula="netSaleProceeds - allInCost"
+        work={`${fmtCurrency(r.netSaleProceeds)} - ${fmtCurrency(r.allInCost)}`}
         result={fmtCurrency(r.projectProfit)}
       />
 
       <Step
         label="Builder Gross Income"
-        formula="builderFee + (builderSplit% × projectProfit)"
-        work={`${fmtCurrency(i.builderFee)} + (${builderSplitPct}% × ${fmtCurrency(r.projectProfit)})`}
+        formula="builderFee + (builderSplit% x projectProfit)"
+        work={`${fmtCurrency(i.builderFee)} + (${builderSplitPct}% x ${fmtCurrency(r.projectProfit)})`}
         result={fmtCurrency(r.builderGrossIncome)}
       />
 
       <Step
         label="Investor Gross Income"
-        formula="investorSplit% × projectProfit"
-        work={`${i.investorSplitPercent}% × ${fmtCurrency(r.projectProfit)}`}
+        formula="investorSplit% x projectProfit"
+        work={`${i.investorSplitPercent}% x ${fmtCurrency(r.projectProfit)}`}
         result={fmtCurrency(r.investorGrossIncome)}
       />
 
@@ -327,8 +497,8 @@ export default function ShowWork({
 
       <Step
         label="Annualized ROI"
-        formula="investorROI × (12 / totalHoldingMonths)"
-        work={`${fmtPercent(r.investorROI)} × (12 / ${r.totalHoldingMonths.toFixed(1)})`}
+        formula="investorROI x (12 / totalHoldingMonths)"
+        work={`${fmtPercent(r.investorROI)} x (12 / ${r.totalHoldingMonths.toFixed(1)})`}
         result={fmtPercent(r.annualizedROI)}
       />
 
@@ -338,8 +508,8 @@ export default function ShowWork({
 
       <Step
         label="Break-Even Sale Price"
-        formula="allInCost / (1 − realtorPct − sellerClosingPct − concessionPct)"
-        work={`${fmtCurrency(r.allInCost)} / (1 − ${n2(saleCostRate)}%)`}
+        formula="allInCost / (1 - realtorPct - sellerClosingPct - concessionPct)"
+        work={`${fmtCurrency(r.allInCost)} / (1 - ${n2(saleCostRate)}%)`}
         result={fmtCurrency(r.breakEvenSalePrice)}
       />
 
@@ -359,10 +529,23 @@ export default function ShowWork({
 
       <Step
         label="Margin of Safety"
-        formula="(salePrice − breakEvenSalePrice) / salePrice"
-        work={`(${fmtCurrency(r.salePrice)} − ${fmtCurrency(r.breakEvenSalePrice)}) / ${fmtCurrency(r.salePrice)}`}
+        formula="(salePrice - breakEvenSalePrice) / salePrice"
+        work={`(${fmtCurrency(r.salePrice)} - ${fmtCurrency(r.breakEvenSalePrice)}) / ${fmtCurrency(r.salePrice)}`}
         result={fmtPercent(r.marginOfSafety)}
       />
     </div>
   );
+}
+
+export default function ShowWork({
+  inputs,
+  results,
+}: {
+  inputs: DealInputs;
+  results: DealResults;
+}) {
+  if (inputs.analysisMode === 'simple') {
+    return <SimpleShowWork inputs={inputs} results={results} />;
+  }
+  return <AdvancedShowWork inputs={inputs} results={results} />;
 }

@@ -1,4 +1,7 @@
 export interface DealInputs {
+  // Mode
+  analysisMode: 'simple' | 'advanced';
+
   // Basic
   lotPrice: number;
   houseSqFt: number;
@@ -8,7 +11,8 @@ export interface DealInputs {
   resaleFMV: number;
   timelineMonths: number;
 
-  // Soft costs
+  // Soft costs — simple mode uses softCostFlat; advanced uses itemized
+  softCostFlat: number;
   engineeringFee: number;
   architectureMode: 'perSqFt' | 'flat';
   architecturePerSqFt: number;
@@ -102,6 +106,24 @@ export interface DealResults {
   spreadPerSqFt: number;
   grossMarginPercent: number;
   marginOfSafety: number;
+
+  // Builder metrics (used in both modes)
+  yieldOnRisk: number;
+  ltv: number;
+  equityMultiple: number;
+}
+
+export interface SalePriceSensitivityRow {
+  salePricePerSqFt: number;
+  totalSalePrice: number;
+  realtorFee: number;
+  closingCosts: number;
+  allInCosts: number;
+  netProfit: number;
+  yieldOnRisk: number;
+  profitSplit: number;
+  equityMultiple: number;
+  ltv: number;
 }
 
 export interface DealMeta {

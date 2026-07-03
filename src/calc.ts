@@ -1,13 +1,21 @@
-import type { DealInputs, DealResults } from './types';
+import type { DealInputs, DealResults, SalePriceSensitivityRow } from './types';
 
 export function calculate(i: DealInputs): DealResults {
+  // In simple mode, soft costs is a flat number; in advanced mode, it's itemized
   const architectureCost =
-    i.architectureMode === 'perSqFt'
-      ? i.architecturePerSqFt * i.houseSqFt
-      : i.architectureFee;
+    i.analysisMode === 'simple'
+      ? 0
+      : i.architectureMode === 'perSqFt'
+        ? i.architecturePerSqFt * i.houseSqFt
+        : i.architectureFee;
 
   const hardCost = i.houseSqFt * i.buildCostPerSqFt;
-  const softCosts = i.engineeringFee + architectureCost + i.percTest;
+
+  const softCosts =
+    i.analysisMode === 'simple'
+      ? i.softCostFlat
+      : i.engineeringFee + architectureCost + i.percTest;
+
   const lotClosing = i.lotPrice * (i.lotClosingPercent / 100);
   const contingency = hardCost * (i.contingencyPercent / 100);
 
@@ -102,6 +110,12 @@ export function calculate(i: DealInputs): DealResults {
   const marginOfSafety =
     salePrice > 0 ? (salePrice - breakEvenSalePrice) / salePrice : 0;
 
+  // Builder metrics
+  const yieldOnRisk = allInCost > 0 ? projectProfit / allInCost : 0;
+  const ltv = salePrice > 0 ? allInCost / salePrice : 0;
+  const equityMultiple =
+    investorCashOutlay > 0 ? investorCashReturned / investorCashOutlay : 0;
+
   return {
     architectureCost,
     hardCost,
@@ -144,6 +158,9 @@ export function calculate(i: DealInputs): DealResults {
     spreadPerSqFt,
     grossMarginPercent,
     marginOfSafety,
+    yieldOnRisk,
+    ltv,
+    equityMultiple,
   };
 }
 
@@ -202,4 +219,51 @@ export function runSensitivity(inputs: DealInputs): StressResult[] {
       annualizedROI: r4.annualizedROI,
     },
   ];
+}
+
+/**
+ * Generate sale price sensitivity table — 6 scenarios at $10/sqft decrements
+ * starting from the user's input sale price per sqft.
+ * Matches the builder's spreadsheet format.
+ */
+export function runSalePriceSensitivity(inputs: DealInputs): SalePriceSensitivityRow[] {
+  const baseResults = calculate(inputs);
+  const allInCosts = baseResults.allInCost;
+  const startPrice = inputs.resaleMode === 'perSqFt'
+    ? inputs.resalePerSqFt
+    : Math.round(inputs.resaleFMV / inputs.houseSqFt);
+
+  const rows: SalePriceSensitivityRow[] = [];
+
+  for (let i = 0; i < 6; i++) {
+    const salePricePerSqFt = startPrice - i * 10;
+    if (salePricePerSqFt <= 0) break;
+
+    const totalSalePrice = salePricePerSqFt * inputs.houseSqFt;
+    const realtorFee = totalSalePrice * (inputs.realtorPercent / 100);
+    const closingCosts = totalSalePrice * (inputs.sellerClosingPercent / 100);
+    const netProfit = totalSalePrice - realtorFee - closingCosts - allInCosts;
+    const yieldOnRisk = allInCosts > 0 ? netProfit / allInCosts : 0;
+    const profitSplit = netProfit * (inputs.investorSplitPercent / 100);
+
+    // Investor equity for equity multiple
+    const investorEquity = baseResults.investorCashOutlay;
+    const equityMultiple = investorEquity > 0 ? (investorEquity + profitSplit) / investorEquity : 0;
+    const ltv = totalSalePrice > 0 ? allInCosts / totalSalePrice : 0;
+
+    rows.push({
+      salePricePerSqFt,
+      totalSalePrice,
+      realtorFee,
+      closingCosts,
+      allInCosts,
+      netProfit,
+      yieldOnRisk,
+      profitSplit,
+      equityMultiple,
+      ltv,
+    });
+  }
+
+  return rows;
 }

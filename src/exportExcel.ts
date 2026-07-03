@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import type { DealInputs, DealResults, DealMeta } from './types';
+import type { DealInputs, DealResults, DealMeta, SalePriceSensitivityRow } from './types';
 import type { StressResult } from './calc';
 import { sanitizeForExcel } from './validate';
 
@@ -91,15 +91,95 @@ function addMetaBlock(ws: ExcelJS.Worksheet, meta: DealMeta) {
   ws.addRow([]);
 }
 
-export async function exportDealToExcel(
+function addSimpleExport(
+  wb: ExcelJS.Workbook,
+  inputs: DealInputs,
+  results: DealResults,
+  meta: DealMeta,
+  salePriceSensitivity: SalePriceSensitivityRow[],
+) {
+  const ws = wb.addWorksheet('Deal Analysis');
+  ws.getColumn(1).width = 32;
+  for (let i = 2; i <= 8; i++) ws.getColumn(i).width = 16;
+
+  addMetaBlock(ws, meta);
+
+  // Cost Summary
+  headerRow(ws, 'COST SUMMARY', 'Amount');
+  dataRow(ws, `Build Cost (${inputs.houseSqFt.toLocaleString()} sf x $${inputs.buildCostPerSqFt}/sf)`, results.hardCost);
+  dataRow(ws, 'Land Basis', inputs.lotPrice);
+  dataRow(ws, 'Soft Costs', results.softCosts);
+  dataRow(ws, 'Interest Carry', results.constructionInterest);
+  subtotalRow(ws, 'All-In Costs', results.allInCost);
+
+  ws.addRow([]);
+  ws.addRow([]);
+
+  // Sensitivity Table
+  const cols = salePriceSensitivity.length;
+  const sensHeaders = ['', ...salePriceSensitivity.map((r) => `$${r.salePricePerSqFt}/sf`)];
+  const hdr = ws.addRow(sensHeaders);
+  for (let i = 1; i <= cols + 1; i++) {
+    hdr.getCell(i).fill = HEADER_FILL;
+    hdr.getCell(i).font = HEADER_FONT;
+  }
+
+  // Sale Price per sqft label row
+  const spRow = ws.addRow(['Sale Price per sqft', ...salePriceSensitivity.map((r) => `$${r.salePricePerSqFt}.00`)]);
+  spRow.getCell(1).font = BOLD;
+
+  // Total Sale Price
+  const tspRow = ws.addRow(['Total Sale Price', ...salePriceSensitivity.map((r) => r.totalSalePrice)]);
+  for (let i = 2; i <= cols + 1; i++) tspRow.getCell(i).numFmt = CURRENCY;
+
+  // Realtor Fee
+  const rfRow = ws.addRow([`(-)Realtor Fee - ${inputs.realtorPercent}%`, ...salePriceSensitivity.map((r) => r.realtorFee)]);
+  for (let i = 2; i <= cols + 1; i++) rfRow.getCell(i).numFmt = CURRENCY;
+
+  // Closing Costs
+  const ccRow = ws.addRow([`(-)Closing Costs - ${inputs.sellerClosingPercent}%`, ...salePriceSensitivity.map((r) => r.closingCosts)]);
+  for (let i = 2; i <= cols + 1; i++) ccRow.getCell(i).numFmt = CURRENCY;
+
+  // All in Costs
+  const acRow = ws.addRow(['(-) All in Costs', ...salePriceSensitivity.map((r) => r.allInCosts)]);
+  for (let i = 2; i <= cols + 1; i++) acRow.getCell(i).numFmt = CURRENCY;
+
+  // Net Profit
+  const npRow = ws.addRow(['Net Profit Before Taxes', ...salePriceSensitivity.map((r) => r.netProfit)]);
+  npRow.getCell(1).font = BOLD;
+  for (let i = 2; i <= cols + 1; i++) {
+    npRow.getCell(i).numFmt = CURRENCY;
+    npRow.getCell(i).font = BOLD;
+    npRow.getCell(i).fill = SUBTOTAL_FILL;
+  }
+  npRow.getCell(1).fill = SUBTOTAL_FILL;
+
+  // Yield on Risk
+  const yrRow = ws.addRow(['Yield on Risk', ...salePriceSensitivity.map((r) => r.yieldOnRisk)]);
+  for (let i = 2; i <= cols + 1; i++) yrRow.getCell(i).numFmt = PCT;
+
+  // Profit Split
+  const psRow = ws.addRow([`${inputs.investorSplitPercent}/${100 - inputs.investorSplitPercent} Split`, ...salePriceSensitivity.map((r) => r.profitSplit)]);
+  for (let i = 2; i <= cols + 1; i++) psRow.getCell(i).numFmt = CURRENCY;
+
+  // Equity Multiple
+  const emRow = ws.addRow(['Equity Multiple', ...salePriceSensitivity.map((r) => r.equityMultiple)]);
+  for (let i = 2; i <= cols + 1; i++) emRow.getCell(i).numFmt = '0.00';
+
+  ws.addRow([]);
+
+  // LTV
+  const ltvRow = ws.addRow(['LTV', ...salePriceSensitivity.map((r) => r.ltv)]);
+  for (let i = 2; i <= cols + 1; i++) ltvRow.getCell(i).numFmt = PCT;
+}
+
+function addAdvancedExport(
+  wb: ExcelJS.Workbook,
   inputs: DealInputs,
   results: DealResults,
   sensitivity: StressResult[],
   meta: DealMeta,
 ) {
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'Spec Home Analyzer';
-
   // ── TAB 1: Deal Summary (builder-safe) ──
   const ws1 = wb.addWorksheet('Deal Summary');
   ws1.getColumn(1).width = 48;
@@ -120,7 +200,7 @@ export async function exportDealToExcel(
   dataRow(ws1, 'Lot Closing Costs', results.lotClosing);
   dataRow(ws1, 'Engineering', inputs.engineeringFee);
   const archLabel = inputs.architectureMode === 'perSqFt'
-    ? `Architecture ($${inputs.architecturePerSqFt.toFixed(2)}/sf × ${inputs.houseSqFt.toLocaleString()} sf)`
+    ? `Architecture ($${inputs.architecturePerSqFt.toFixed(2)}/sf x ${inputs.houseSqFt.toLocaleString()} sf)`
     : 'Architecture (flat fee)';
   dataRow(ws1, archLabel, results.architectureCost);
   dataRow(ws1, 'Perc Test', inputs.percTest);
@@ -128,12 +208,12 @@ export async function exportDealToExcel(
 
   ws1.addRow([]);
   sectionRow(ws1, 'USES — Construction Loan');
-  dataRow(ws1, `Hard Build Cost (${inputs.houseSqFt.toLocaleString()} sf × $${inputs.buildCostPerSqFt}/sf)`, results.hardCost);
+  dataRow(ws1, `Hard Build Cost (${inputs.houseSqFt.toLocaleString()} sf x $${inputs.buildCostPerSqFt}/sf)`, results.hardCost);
   dataRow(ws1, `Contingency (${inputs.contingencyPercent}%)`, results.contingency);
 
   ws1.addRow([]);
   sectionRow(ws1, 'CARRYING COSTS');
-  dataRow(ws1, `POA/HOA ($${inputs.poaMonthly}/mo × ${inputs.timelineMonths} mo)`, inputs.poaMonthly * inputs.timelineMonths);
+  dataRow(ws1, `POA/HOA ($${inputs.poaMonthly}/mo x ${inputs.timelineMonths} mo)`, inputs.poaMonthly * inputs.timelineMonths);
   const taxBasisLabel = inputs.taxBasis === 'lot' ? 'lot purchase price' : 'resale value';
   dataRow(ws1, `Property Tax (${taxBasisLabel} basis, ${inputs.millageRate} mills, 20% ratio)`, results.monthlyPropertyTax * inputs.timelineMonths);
   subtotalRow(ws1, `Total Carrying Costs (${inputs.timelineMonths} months)`, results.totalCarryingCosts);
@@ -144,7 +224,7 @@ export async function exportDealToExcel(
   ws1.addRow([]);
   sectionRow(ws1, 'FINANCING COSTS');
   dataRow(ws1, `Loan Points (${inputs.loanPointsPercent}%)`, results.loanPointsCost);
-  dataRow(ws1, `Construction Interest (${inputs.annualRate}% × ${inputs.carryFactor}% draw factor)`, results.constructionInterest);
+  dataRow(ws1, `Construction Interest (${inputs.annualRate}% x ${inputs.carryFactor}% draw factor)`, results.constructionInterest);
   if (results.extensionFee > 0) {
     dataRow(ws1, 'Loan Extension Fee (1% — total hold > 12 mo)', results.extensionFee);
   }
@@ -277,6 +357,23 @@ export async function exportDealToExcel(
     if (s.investorGrossIncome < 0) {
       row.getCell(2).font = { color: { argb: 'FFDC2626' } };
     }
+  }
+}
+
+export async function exportDealToExcel(
+  inputs: DealInputs,
+  results: DealResults,
+  sensitivity: StressResult[],
+  meta: DealMeta,
+  salePriceSensitivity?: SalePriceSensitivityRow[],
+) {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Spec Home Analyzer';
+
+  if (inputs.analysisMode === 'simple' && salePriceSensitivity) {
+    addSimpleExport(wb, inputs, results, meta, salePriceSensitivity);
+  } else {
+    addAdvancedExport(wb, inputs, results, sensitivity, meta);
   }
 
   // Download
